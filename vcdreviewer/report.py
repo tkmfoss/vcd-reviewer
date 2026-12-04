@@ -38,10 +38,10 @@ def print_report(path, signals, timescale, end_time, clock_name=None, glitch_lim
     clock = find_clock(signals, clock_name)
     total_changes = 0
     warnings = 0
-
+    signal_width = max(22, max((len(sig["name"]) for sig in signals.values()), default=0)) + 2
     print(f"File: {path}   Duration: {end_time} time units")
     print()
-    print(f"{'Signal':<22}{'Width':<7}{'Toggles':<9}Notes")
+    print(f"{'Signal':<{signal_width}}{'Width':<7}{'Toggles':<9}Notes")
 
     for sig in signals.values():
         changes = sig["changes"]
@@ -66,7 +66,7 @@ def print_report(path, signals, timescale, end_time, clock_name=None, glitch_lim
                 notes.append(f"WARNING: {glitches} glitch(es)")
                 warnings += glitches
 
-        print(f"{sig['name']:<22}{sig['width']:<7}{toggles:<9}{', '.join(notes)}")
+        print(f"{sig['name']:<{signal_width}}{sig['width']:<7}{toggles:<9}{', '.join(notes)}")
 
     print()
     print(f"Summary: {len(signals)} signals, {total_changes} value changes, "

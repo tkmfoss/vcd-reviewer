@@ -32,3 +32,36 @@ def test_sample_file_produces_a_report():
     assert result.returncode == 0
     assert "Summary:" in result.stdout
     assert "tb.clk" in result.stdout
+
+def test_long_signal_name_keeps_columns_aligned(tmp_path):
+    long_name = "internal_clock_signal_with_a_very_long_name"
+
+    vcd_content = f"""$timescale 1ns $end
+$scope module tb $end
+$scope module cpu $end
+$scope module instruction_decoder $end
+$var wire 1 ! {long_name} $end
+$upscope $end
+$upscope $end
+$upscope $end
+$enddefinitions $end
+#0
+0!
+#5
+1!
+#10
+0!
+"""
+    vcd_file = tmp_path / "long-name.vcd"
+    vcd_file.write_text(vcd_content)
+
+    result = run("-l", str(vcd_file))
+
+    assert result.returncode == 0
+
+    lines = result.stdout.splitlines()
+    header = next(line for line in lines if "Width" in line)
+    signal_line = next(line for line in lines if long_name in line)
+
+    width_position = header.index("Width")
+    assert signal_line[width_position:].lstrip().startswith("1")

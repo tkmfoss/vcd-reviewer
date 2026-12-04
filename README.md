@@ -180,7 +180,7 @@ Summary: 3 signals, 13 value changes, 0 warning(s)
 | `Notes`   | Extra observations, such as rising edge count and estimated clock frequency |
 | `Summary` | Total signals, total value changes, and number of warnings raised           |
 
-In the sample above, `tb.clk` changes 10 times, giving 5 rising edges and an estimated clock of 100 MHz. `tb.reset` never changes during the run, and the 4-bit `tb.data` bus changes 3 times, for 13 value changes overall.
+In the sample above, `tb.clk` changes 10 times, giving 5 rising edges and an estimated clock of 100 MHz. `tb.reset` never changes during the run, and the 4-bit `tb.data` bus changes 3 times, for 13 value changes overall.The Signal column automatically adjusts its width to accommodate long hierarchical signal names, keeping the other report columns aligned.
 
 ## Development
 
