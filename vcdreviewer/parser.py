@@ -57,22 +57,36 @@ def read_vcd(path):
                 width = int(words[i + 2])
                 code = words[i + 3]
                 name = ".".join(scope + [words[i + 4]])
-                signals[code] = {"name": name, "width": width, "changes": []}
+                signals[code] = {
+                    "name": name,
+                    "width": width,
+                    "changes": []
+                }
             elif word == "$enddefinitions":
                 in_header = False
         else:
-            if word.startswith("#"):                  # time marker: #10
+            if word.startswith("#"):
                 now = int(word[1:])
-            elif word[0] in "bB":                     # bus value: b0101 <code>
+
+            elif word.startswith(("b", "B")):
                 code = words[i + 1]
                 if code in signals:
                     value = word[1:]
                     signals[code]["changes"].append((now, value))
                 i += 1
-            elif word[0] in "01xXzZ":                 # one-bit value: 1<code>
+
+            elif word.startswith(("r", "R")):
+                code = words[i + 1]
+                if code in signals:
+                    value = word[1:]
+                    signals[code]["changes"].append((now, value))
+                i += 1
+
+            elif word[0] in "01xXzZ":
                 code = word[1:]
                 if code in signals:
                     signals[code]["changes"].append((now, word[0]))
+
         i += 1
 
     return signals, timescale, now
