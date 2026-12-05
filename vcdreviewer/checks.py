@@ -16,7 +16,7 @@ def rising_edges(changes):
     """Times at which the signal went from 0 to 1."""
     if not changes:
         return []
-    edges = [changes[0][0]]
+    edges = []
     previous = None
     for time, value in changes:
         if previous == "0" and value == "1":
