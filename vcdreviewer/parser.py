@@ -1,7 +1,7 @@
 """Reading a VCD file and turning it into Python data."""
 
 # How many seconds one VCD time unit is worth.
-UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-9, "fs": 1e-15}
+UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
 
 
 def get_timescale(text):
