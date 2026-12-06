@@ -65,3 +65,51 @@ $enddefinitions $end
 
     width_position = header.index("Width")
     assert signal_line[width_position:].lstrip().startswith("1")
+
+
+def test_picosecond_timescale_reports_correct_clock_frequency(tmp_path):
+    vcd_file = tmp_path / "ps-clock.vcd"
+    vcd_file.write_text("""$timescale 1ps $end
+$scope module tb $end
+$var wire 1 ! clk $end
+$upscope $end
+$enddefinitions $end
+#0
+1!
+#5
+0!
+#10
+1!
+#15
+0!
+#20
+1!
+""")
+
+    result = run("-l", str(vcd_file))
+    assert result.returncode == 0
+    assert "100 GHz" in result.stdout
+
+
+def test_spaced_picosecond_timescale_reports_correct_clock_frequency(tmp_path):
+    vcd_file = tmp_path / "10ps-clock.vcd"
+    vcd_file.write_text("""$timescale 10 ps $end
+$scope module tb $end
+$var wire 1 ! clk $end
+$upscope $end
+$enddefinitions $end
+#0
+1!
+#5
+0!
+#10
+1!
+#15
+0!
+#20
+1!
+""")
+
+    result = run("-l", str(vcd_file))
+    assert result.returncode == 0
+    assert "10 GHz" in result.stdout
