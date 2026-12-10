@@ -1,7 +1,17 @@
+
 """Reading a VCD file and turning it into Python data."""
 
+from vcdreviewer.checks import new_signal_stats, update_signal_stats
+
 # How many seconds one VCD time unit is worth.
-UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12, "fs": 1e-15}
+UNITS = {
+    "s": 1.0,
+    "ms": 1e-3,
+    "us": 1e-6,
+    "ns": 1e-9,
+    "ps": 1e-12,
+    "fs": 1e-15,
+}
 
 
 def get_timescale(text):
@@ -25,68 +35,118 @@ def fix_width(value, width):
     return fill * (width - len(value)) + value
 
 
-def read_vcd(path):
-    """Read a VCD file. Returns (signals, timescale, end_time).
+def read_vcd(path, glitch_limit=0):
+    """Read a VCD file line by line and calculate bounded-memory statistics.
 
-    signals is a dictionary: code -> {"name", "width", "changes"}
-    where changes is a list of (time, value) pairs.
+    Returns (signals, timescale, end_time).
     """
-    with open(path) as f:
-        words = f.read().split()
-
     signals = {}
     scope = []
     timescale = 1e-9
     in_header = True
     now = 0
 
-    i = 0
-    while i < len(words):
-        word = words[i]
+    with open(path) as f:
+        words = (word for line in f for word in line.split())
+        words = iter(words)
 
-        if in_header:
-            if word == "$timescale":
-                end = words.index("$end", i)
-                timescale = get_timescale("".join(words[i + 1:end]))
-            elif word == "$scope":
-                scope.append(words[i + 2])
-            elif word == "$upscope":
-                if scope:
-                    scope.pop()
-            elif word == "$var":
-                width = int(words[i + 2])
-                code = words[i + 3]
-                name = ".".join(scope + [words[i + 4]])
-                signals[code] = {
-                    "name": name,
-                    "width": width,
-                    "changes": []
-                }
-            elif word == "$enddefinitions":
-                in_header = False
-        else:
-            if word.startswith("#"):
-                now = int(word[1:])
+        for word in words:
+            if in_header:
+                if word in ("$comment", "$date", "$version"):
+                    for token in words:
+                        if token == "$end":
+                            break
 
-            elif word.startswith(("b", "B")):
-                code = words[i + 1]
-                if code in signals:
-                    value = word[1:]
-                    signals[code]["changes"].append((now, value))
-                i += 1
+                elif word == "$timescale":
+                    parts = []
+                    for token in words:
+                        if token == "$end":
+                            break
+                        parts.append(token)
+                    timescale = get_timescale("".join(parts))
 
-            elif word.startswith(("r", "R")):
-                code = words[i + 1]
-                if code in signals:
-                    value = word[1:]
-                    signals[code]["changes"].append((now, value))
-                i += 1
+                elif word == "$scope":
+                    next(words)  # scope type
+                    scope.append(next(words))
+                    next(words)  # $end
 
-            elif word[0] in "01xXzZ":
-                code = word[1:]
-                if code in signals:
-                    signals[code]["changes"].append((now, word[0]))
+                elif word == "$upscope":
+                    if scope:
+                        scope.pop()
+                    next(words)  # $end
 
-        i += 1
+                elif word == "$var":
+                    next(words)  # variable type
+                    width = int(next(words))
+                    code = next(words)
+                    reference = next(words)
+                    name = ".".join(scope + [reference])
+
+                    signals[code] = {
+                        "name": name,
+                        "width": width,
+                        "stats": new_signal_stats(),
+                    }
+
+                    # Skip optional range information until $end.
+                    for token in words:
+                        if token == "$end":
+                            break
+
+                elif word == "$enddefinitions":
+                    next(words)  # $end
+                    in_header = False
+
+            else:
+                if word.startswith("#"):
+                    now = int(word[1:])
+
+                elif word[0] in "bB":
+                    code = next(words, None)
+                    if code in signals:
+                        value = word[1:].lower()
+                        value = fix_width(
+                            value, signals[code]["width"]
+                        )
+                        update_signal_stats(
+                            signals[code]["stats"],
+                            now,
+                            value,
+                            glitch_limit,
+                        )
+
+                elif word[0] in "rR":
+                    code = next(words, None)
+                    if code in signals:
+                        value = word[1:].lower()
+                        update_signal_stats(
+                            signals[code]["stats"],
+                            now,
+                            value,
+                            glitch_limit,
+                        )
+
+                elif word[0] in "01xXzZ":
+                    code = word[1:]
+                    if code in signals:
+                        value = word[0].lower()
+                        value = fix_width(
+                            value, signals[code]["width"]
+                        )
+                        update_signal_stats(
+                            signals[code]["stats"],
+                            now,
+                            value,
+                            glitch_limit,
+                        )
+
+                elif word in (
+                    "$dumpvars",
+                    "$dumpall",
+                    "$dumpon",
+                    "$dumpoff",
+                    "$end",
+                ):
+                    continue
 
     return signals, timescale, now

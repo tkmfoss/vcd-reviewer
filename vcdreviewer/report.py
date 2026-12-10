@@ -1,12 +1,5 @@
-"""Building and printing the report."""
 
-from vcdreviewer.checks import (
-    clock_frequency,
-    count_glitches,
-    count_toggles,
-    is_stuck_unknown,
-    rising_edges,
-)
+"""Building and printing the report."""
 
 
 def find_clock(signals, wanted):
@@ -33,41 +26,63 @@ def format_freq(hz):
     return f"{hz:g} Hz"
 
 
-def print_report(path, signals, timescale, end_time, clock_name=None, glitch_limit=0):
+def print_report(path, signals, timescale, end_time,
+                 clock_name=None, glitch_limit=0):
     """Print one line per signal, then a summary line."""
     clock = find_clock(signals, clock_name)
     total_changes = 0
     warnings = 0
-    signal_width = max(22, max((len(sig["name"]) for sig in signals.values()), default=0)) + 2
+
+    signal_width = max(
+        22,
+        max((len(sig["name"]) for sig in signals.values()), default=0)
+    ) + 2
+
     print(f"File: {path}   Duration: {end_time} time units")
     print()
     print(f"{'Signal':<{signal_width}}{'Width':<7}{'Toggles':<9}Notes")
 
     for sig in signals.values():
-        changes = sig["changes"]
-        toggles = count_toggles(changes)
+        stats = sig["stats"]
+        toggles = stats["toggle_count"]
         total_changes += toggles
         notes = []
 
         if sig is clock:
-            edges = rising_edges(changes)
-            notes.append(f"{len(edges)} rising edges")
-            freq = clock_frequency(edges, timescale)
-            if freq is not None:
-                notes.append(format_freq(freq))
+            edge_count = stats["rising_edge_count"]
+            notes.append(f"{edge_count} rising edges")
 
-        if is_stuck_unknown(changes):
+            if edge_count >= 2:
+                period = (
+                    (stats["last_rising_edge"] -
+                     stats["first_rising_edge"])
+                    / (edge_count - 1)
+                    * timescale
+                )
+
+                if period > 0:
+                    notes.append(format_freq(1 / period))
+
+        if stats["has_changes"] and stats["all_unknown"]:
             notes.append("WARNING: stuck at X/Z")
             warnings += 1
 
         if glitch_limit > 0 and sig["width"] == 1:
-            glitches = count_glitches(changes, glitch_limit)
+            glitches = stats["glitch_count"]
             if glitches > 0:
                 notes.append(f"WARNING: {glitches} glitch(es)")
                 warnings += glitches
 
-        print(f"{sig['name']:<{signal_width}}{sig['width']:<7}{toggles:<9}{', '.join(notes)}")
+        print(
+            f"{sig['name']:<{signal_width}}"
+            f"{sig['width']:<7}"
+            f"{toggles:<9}"
+            f"{', '.join(notes)}"
+        )
 
     print()
-    print(f"Summary: {len(signals)} signals, {total_changes} value changes, "
-          f"{warnings} warning(s)")
+    print(
+        f"Summary: {len(signals)} signals, "
+        f"{total_changes} value changes, "
+        f"{warnings} warning(s)"
+    )

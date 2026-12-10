@@ -53,3 +53,51 @@ def count_glitches(changes, limit):
         if 0 < length <= limit:
             glitches += 1
     return glitches
+
+
+def new_signal_stats():
+    """Create a bounded-memory statistics record for one signal."""
+    return {
+        "has_changes": False,
+        "previous_value": None,
+        "previous_time": None,
+        "toggle_count": 0,
+        "rising_edge_count": 0,
+        "first_rising_edge": None,
+        "last_rising_edge": None,
+        "all_unknown": True,
+        "glitch_count": 0,
+    }
+
+
+def update_signal_stats(stats, time, value, glitch_limit=0):
+    """Update signal statistics using one new value change."""
+    previous = stats["previous_value"]
+    previous_time = stats["previous_time"]
+
+    if not stats["has_changes"]:
+        stats["has_changes"] = True
+        stats["toggle_count"] = 1
+        stats["all_unknown"] = all(ch in "xz" for ch in value)
+
+    else:
+        if value != previous:
+            stats["toggle_count"] += 1
+
+        if previous == "0" and value == "1":
+            if stats["rising_edge_count"] == 0:
+                stats["first_rising_edge"] = time
+
+            stats["rising_edge_count"] += 1
+            stats["last_rising_edge"] = time
+
+        if glitch_limit > 0:
+            duration = time - previous_time
+            if 0 < duration <= glitch_limit:
+                stats["glitch_count"] += 1
+
+        if any(ch not in "xz" for ch in value):
+            stats["all_unknown"] = False
+
+    stats["previous_value"] = value
+    stats["previous_time"] = time

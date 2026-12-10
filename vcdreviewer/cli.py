@@ -27,7 +27,9 @@ def main():
     args = build_parser().parse_args()
 
     try:
-        signals, timescale, end_time = read_vcd(args.load)
+        signals, timescale, end_time = read_vcd(
+            args.load, glitch_limit=args.glitch
+        )
     except OSError as error:
         sys.exit(f"vcdreviewer: cannot read file: {error}")
 

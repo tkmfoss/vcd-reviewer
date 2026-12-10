@@ -1,8 +1,9 @@
 
-
 import subprocess
 import sys
 from pathlib import Path
+
+from vcdreviewer.parser import read_vcd
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = str(ROOT / "vcd-reviewer.py")
@@ -11,8 +12,11 @@ SAMPLE = str(ROOT / "examples" / "sample.vcd")
 
 def run(*args):
     """Run vcd-reviewer.py with the given options and return the result."""
-    return subprocess.run([sys.executable, SCRIPT, *args],
-                          capture_output=True, text=True)
+    return subprocess.run(
+        [sys.executable, SCRIPT, *args],
+        capture_output=True,
+        text=True,
+    )
 
 
 def test_version_option_prints_a_version():
@@ -32,6 +36,7 @@ def test_sample_file_produces_a_report():
     assert result.returncode == 0
     assert "Summary:" in result.stdout
     assert "tb.clk" in result.stdout
+
 
 def test_long_signal_name_keeps_columns_aligned(tmp_path):
     long_name = "internal_clock_signal_with_a_very_long_name"
@@ -65,6 +70,105 @@ $enddefinitions $end
 
     width_position = header.index("Width")
     assert signal_line[width_position:].lstrip().startswith("1")
+
+
+def test_parser_handles_comments_timescale_and_bus_width(tmp_path):
+    vcd_content = """$comment This is a test file $end
+$date Today $end
+$version Test Simulator $end
+$timescale
+    10
+    ps
+$end
+$scope module tb $end
+$var wire 4 # data [3:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+b1 #
+$end
+#5
+b1010 #
+"""
+    vcd_file = tmp_path / "streaming-test.vcd"
+    vcd_file.write_text(vcd_content)
+
+    signals, timescale, end_time = read_vcd(vcd_file)
+
+    assert timescale == 10e-12
+    assert end_time == 5
+    assert signals["#"]["name"] == "tb.data"
+    assert signals["#"]["width"] == 4
+
+    stats = signals["#"]["stats"]
+
+    assert stats["has_changes"] is True
+    assert stats["toggle_count"] == 2
+    assert stats["all_unknown"] is False
+    assert stats["previous_value"] == "1010"
+    assert stats["previous_time"] == 5
+
+
+def test_large_vcd_does_not_store_signal_history(tmp_path):
+    vcd_file = tmp_path / "large.vcd"
+
+    with vcd_file.open("w") as f:
+        f.write("""$comment Large test file $end
+$timescale 1ns $end
+$scope module tb $end
+$var wire 1 ! clk $end
+$upscope $end
+$enddefinitions $end
+""")
+
+        for time in range(10000):
+            f.write(f"#{time}\n")
+            f.write("1!\n" if time % 2 else "0!\n")
+
+    signals, timescale, end_time = read_vcd(vcd_file)
+
+    stats = signals["!"]["stats"]
+
+    assert end_time == 9999
+    assert stats["toggle_count"] == 10000
+    assert stats["has_changes"] is True
+    assert "changes" not in signals["!"]
+    assert len(stats) == 9
+
+
+def test_streaming_metrics_are_calculated_correctly(tmp_path):
+    vcd_content = """$timescale 1ns $end
+$scope module tb $end
+$var wire 1 ! clk $end
+$var wire 1 " unknown_signal $end
+$upscope $end
+$enddefinitions $end
+#0
+0!
+x"
+#2
+1!
+#3
+0!
+#10
+1!
+"""
+
+    vcd_file = tmp_path / "metrics.vcd"
+    vcd_file.write_text(vcd_content)
+
+    signals, timescale, end_time = read_vcd(
+        vcd_file, glitch_limit=2
+    )
+
+    clock_stats = signals["!"]["stats"]
+    unknown_stats = signals['"']["stats"]
+
+    assert clock_stats["toggle_count"] == 4
+    assert clock_stats["rising_edge_count"] == 2
+    assert clock_stats["glitch_count"] == 2
+    assert unknown_stats["all_unknown"] is True
 
 
 def test_picosecond_timescale_reports_correct_clock_frequency(tmp_path):

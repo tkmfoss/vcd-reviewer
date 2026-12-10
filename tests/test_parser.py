@@ -2,7 +2,7 @@
 from vcdreviewer.parser import read_vcd
 
 
-def test_real_valued_signal_changes_are_recorded(tmp_path):
+def test_real_valued_signal_changes_are_processed_without_history(tmp_path):
     vcd_content = """$timescale 1ns $end
 $scope module tb $end
 $var real 1 ! temperature $end
@@ -20,8 +20,13 @@ R26.5 !
     signals, timescale, end_time = read_vcd(vcd_file)
 
     assert signals["!"]["name"] == "tb.temperature"
-    assert signals["!"]["changes"] == [
-        (0, "25.0"),
-        (10, "26.5"),
-    ]
+
+    stats = signals["!"]["stats"]
+
+    assert stats["has_changes"] is True
+    assert stats["toggle_count"] == 2
+    assert stats["previous_value"] == "26.5"
+    assert stats["previous_time"] == 10
+    assert "changes" not in signals["!"]
+
     assert end_time == 10
