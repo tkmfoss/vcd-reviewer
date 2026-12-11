@@ -113,3 +113,37 @@ $enddefinitions $end
     result = run("-l", str(vcd_file))
     assert result.returncode == 0
     assert "10 GHz" in result.stdout
+
+
+def test_cli_tolerant_recovery_and_strict_rejection(tmp_path):
+    vcd_file = tmp_path / "malformed.vcd"
+    vcd_file.write_text("""$timescale 1ns $end
+$scope module tb $end
+$var wire 1 ! clk $end
+$upscope $end
+$enddefinitions $end
+#0
+0!
+#bad
+#10
+1!
+""")
+
+    tolerant = run("-l", str(vcd_file))
+    assert tolerant.returncode == 0
+    assert "tb.clk" in tolerant.stdout
+    assert "Parser diagnostics (1):" in tolerant.stdout
+    assert "Line 8 [error:timestamp]" in tolerant.stdout
+
+    strict = run("-l", str(vcd_file), "--strict")
+    assert strict.returncode != 0
+    assert "invalid VCD file" in strict.stderr
+    assert "Line 8 [error:timestamp]" in strict.stderr
+
+
+def test_cli_strict_accepts_sample_vcd():
+    result = run("-l", SAMPLE, "--strict")
+    assert result.returncode == 0
+    assert "Summary:" in result.stdout
+    assert "Parser diagnostics" not in result.stdout
+

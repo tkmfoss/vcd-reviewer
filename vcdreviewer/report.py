@@ -33,8 +33,8 @@ def format_freq(hz):
     return f"{hz:g} Hz"
 
 
-def print_report(path, signals, timescale, end_time, clock_name=None, glitch_limit=0):
-    """Print one line per signal, then a summary line."""
+def print_report(path, signals, timescale, end_time, clock_name=None, glitch_limit=0, diagnostics=None):
+    """Print one line per signal, then a summary line (and any recovery diagnostics)."""
     clock = find_clock(signals, clock_name)
     total_changes = 0
     warnings = 0
@@ -71,3 +71,9 @@ def print_report(path, signals, timescale, end_time, clock_name=None, glitch_lim
     print()
     print(f"Summary: {len(signals)} signals, {total_changes} value changes, "
           f"{warnings} warning(s)")
+
+    if diagnostics:
+        print()
+        print(f"Parser diagnostics ({len(diagnostics)}):")
+        for diag in diagnostics:
+            print(f"  - {diag.format()}")
