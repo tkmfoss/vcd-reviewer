@@ -154,8 +154,57 @@ vcdreviewer: error: the following arguments are required: -l/--load
 | `-l`, `--load`    | Path to the VCD file to review (required)            |
 | `-c`, `--clock`   | Clock signal name (default: `clk` or `clock`)        |
 | `-g`, `--glitch`  | Flag pulses shorter than N time units (default: off) |
+| `--strict`        | Reject invalid VCD records (default)                 |
+| `--tolerant`      | Recover safe records; label partial results          |
 | `-v`, `--version` | Show version information                             |
 | `-h`, `--help`    | Show the help text                                   |
+
+### Parser validation and recovery
+
+```bash
+python vcd-reviewer.py --load examples/sample.vcd --strict
+python vcd-reviewer.py --load damaged.vcd --tolerant
+```
+
+Strict mode (the default) stops at the first invalid record. Tolerant mode skips
+recoverable records, prints line-numbered diagnostics to stderr, and marks text
+reports as PARTIAL, including reports saved with `--output`. A partial report
+contains observations from accepted records, not a complete reconstruction:
+timing and transition statistics may be incomplete or inaccurate across skipped
+data. To avoid silently exporting incomplete metrics in the existing structured
+schemas, JSON and CSV export are suppressed if parsing produced recoverable
+errors. Use `--format text` to inspect partial results instead. Valid JSON/CSV
+exports are unchanged.
+
+Exit codes:
+
+- 0: complete parse without diagnostics.
+- 1: fatal parse error, strict rejection, or file I/O failure; no report.
+- 2: recoverable errors (partial text report or suppressed structured export);
+  also argparse's standard usage error code.
+
+The existing `read_vcd(path, glitch_limit=0)` return tuple is unchanged.
+Use `mode="tolerant", on_diagnostic=callback` for programmatic recovery. The
+callback receives immutable Diagnostic objects (`line`, `category`, `message`,
+`fatal`). Without a callback, recoverable errors emit RuntimeWarning. Fatal
+errors raise VCDParseError with a diagnostic attribute.
+
+Malformed timestamps quarantine following changes until a valid nondecreasing
+timestamp. Invalid declarations and values are validated before mutating signal
+statistics. Missing vector identifiers preserve likely next record boundaries.
+Ambiguous structural errors (invalid scale, broken scope structure, missing
+header terminator, unsupported directives) abort instead of guessing. Declared
+identifier codes take precedence in vector/real identifier positions; malformed
+input may be inherently ambiguous when a code resembles a record. Metadata is
+consumed until `$end`, not interpreted as waveform events.
+
+The existing 1 ns default for missing timescale, legacy trailing standalone
+`$end`, vector normalization, compatible alias behavior, and online statistics
+are retained. Standard timescale multipliers are 1, 10, and 100. Defensive limits
+are 1,000,000 bits per signal and timestamps up to 2^64-1. Unsupported
+simulator-specific extensions, including nonnumeric real tokens, are rejected.
+This is not a complete IEEE conformance implementation. Dump-control availability
+semantics and alias redesign are outside this change.
 
 ### Understanding the output
 

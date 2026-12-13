@@ -4,7 +4,7 @@ import argparse
 import sys
 
 from vcdreviewer import __version__
-from vcdreviewer.parser import read_vcd
+from vcdreviewer.parser import VCDParseError, read_vcd
 from vcdreviewer.report import format_report, print_report
 
 
@@ -23,6 +23,12 @@ def build_parser():
                         help="report output format (default: text)")
     parser.add_argument("-o", "--output", metavar="FILE",
                         help="write report to FILE instead of stdout")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--strict", dest="mode", action="store_const",
+                       const="strict", help="reject invalid VCD (default)")
+    modes.add_argument("--tolerant", dest="mode", action="store_const",
+                       const="tolerant", help="recover safe records; mark partial results")
+    parser.set_defaults(mode="strict")
     parser.add_argument("-v", "--version", action="version",
                         version=f"vcdreviewer {__version__}")
     return parser
@@ -30,13 +36,29 @@ def build_parser():
 
 def main():
     args = build_parser().parse_args()
+    errors = 0
+
+    def diagnostic(item):
+        nonlocal errors
+        errors += 1
+        print(f"{args.load}: {item}", file=sys.stderr)
+
     try:
-        signals, timescale, end_time = read_vcd(args.load,
-                                                glitch_limit=args.glitch)
+        signals, timescale, end_time = read_vcd(
+            args.load, glitch_limit=args.glitch, mode=args.mode,
+            on_diagnostic=diagnostic,
+        )
     except OSError as error:
         sys.exit(f"vcdreviewer: cannot read file: {error}")
+    except VCDParseError as error:
+        sys.exit(f"vcdreviewer: {args.load}: {error}")
 
-    if args.format == "text" and not args.output:
+    if errors and args.format != "text":
+        print("Partial report: JSON/CSV export suppressed; use --format text.",
+              file=sys.stderr)
+        sys.exit(2)
+
+    if args.format == "text" and not args.output and not errors:
         print_report(args.load, signals, timescale, end_time,
                      clock_name=args.clock, glitch_limit=args.glitch)
         return
@@ -51,6 +73,10 @@ def main():
         fmt=args.format,
     )
 
+    if errors:
+        rendered = (f"PARTIAL REPORT: {errors} parsing error(s); "
+                    f"metrics may be incomplete.\n{rendered}")
+
     if args.output:
         try:
             with open(args.output, "w", encoding="utf-8", newline="") as handle:
@@ -61,3 +87,5 @@ def main():
             sys.exit(f"vcdreviewer: cannot write file: {error}")
     else:
         print(rendered)
+    if errors:
+        sys.exit(2)
