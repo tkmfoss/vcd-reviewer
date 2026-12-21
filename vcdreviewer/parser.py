@@ -6,6 +6,7 @@ import re
 import warnings
 
 from vcdreviewer.checks import new_signal_stats, update_signal_stats
+from vcdreviewer.timing import TimingAnalyzer, TimingOptions
 
 UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9,
          "ps": 1e-12, "fs": 1e-15}
@@ -123,6 +124,7 @@ class _Parser:
         self.mode = mode
         self.sink = diagnostic_sink
         self.glitch_limit = glitch_limit
+        self.timing = None
         self.signals = {}
         self.types = {}
         self.scope = []
@@ -256,6 +258,8 @@ class _Parser:
                            fatal=True)
         self.signals[code] = {"name": ".".join(self.scope + [reference]),
                               "width": width, "stats": new_signal_stats()}
+        if kind in REAL_TYPES:
+            self.signals[code]["real"] = True
         self.types[code] = kind
 
     def timestamp(self, token):
@@ -303,7 +307,11 @@ class _Parser:
             return
         else:
             value = fix_width(value, sig["width"])
-        if self.time_valid:
+        if not self.time_valid:
+            return
+        if self.timing:
+            self.timing.update(code, sig, self.now, value, real)
+        else:
             update_signal_stats(sig["stats"], self.now, value, self.glitch_limit)
 
     def body(self):
@@ -334,7 +342,7 @@ class _Parser:
             self.error(self.dump, "unterminated_dump", "dump block missing $end at EOF")
 
 
-def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None):
+def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None, timing=None):
     """Return (signals, timescale, end_time), preserving the upstream API.
 
     Strict mode rejects the first invalid record. Tolerant mode reports and
@@ -349,5 +357,9 @@ def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None):
     with open(path, "rb") as stream:
         parser = _Parser(Tokens(stream), mode, on_diagnostic, glitch_limit)
         parser.header()
+        if timing is not None or glitch_limit > 0:
+            parser.timing = TimingAnalyzer(parser.signals, timing or TimingOptions(), glitch_limit)
         parser.body()
+        if parser.timing:
+            parser.timing.finish()
     return parser.signals, parser.timescale, parser.now

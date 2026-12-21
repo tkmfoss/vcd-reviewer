@@ -153,11 +153,54 @@ vcdreviewer: error: the following arguments are required: -l/--load
 |-------------------|------------------------------------------------------|
 | `-l`, `--load`    | Path to the VCD file to review (required)            |
 | `-c`, `--clock`   | Clock signal name (default: `clk` or `clock`)        |
-| `-g`, `--glitch`  | Flag pulses shorter than N time units (default: off) |
+| `-g`, `--glitch`  | Flag short pulses and temporary X/Z values (default: off) |
+| `--from T1`       | Start at tick T1, inclusive (default: 0) |
+| `--to T2`         | Stop at tick T2, inclusive (default: last timestamp) |
+| `--setup N`       | Check data changes up to N ticks before a rising clock edge |
+| `--bus-skew N`    | Check bus bits settling across distinct ticks at most N ticks apart |
 | `--strict`        | Reject invalid VCD records (default)                 |
 | `--tolerant`      | Recover safe records; label partial results          |
 | `-v`, `--version` | Show version information                             |
 | `-h`, `--help`    | Show the help text                                   |
+
+### Inspecting a time window
+
+```bash
+python3 vcd-reviewer.py -l examples/sample.vcd --from 5 --to 35 --setup 0 --bus-skew 1 -g 3
+```
+
+The sample has four rising edges in this window, including the edges at ticks
+5 and 35. The clock runs at 100 MHz. The data bus changes on three of those
+edges, first at tick 15. Use `--format json` or `--format csv` to export the
+same observations.
+
+All limits use nonnegative integer VCD ticks. The start must precede an
+explicit end. An end beyond the trace is clipped to the last timestamp.
+Earlier records establish the starting levels without adding to the counts.
+The parser still validates the entire file. Reported timestamps are absolute,
+while duration is the elapsed time inside the window.
+
+- **Setup.** Select a one-bit digital clock with `-c` (short or hierarchical
+  name), or use automatic clock detection. A digital data change in
+  `[edge - N, edge]` counts once, even when setup intervals overlap. With
+  `--setup 0`, only coincidences count, in either file order. The analyzer
+  retains unmatched changes within the lookback and discards older ones.
+- **Bus skew.** Writes at the same tick form one net bus update. A pair of
+  consecutive known updates counts if at least one bit settles in the first
+  update and a different bit changes in the second within N ticks. Repeated
+  flips of the same bit do not count. An unknown value interrupts the pair.
+- **Short pulses and X/Z.** A positive `-g N` checks scalar pulses shorter
+  than N ticks. It also reports a separate transient when a known scalar or
+  vector contains any X/Z and becomes fully known again within N ticks,
+  including exactly N. A short scalar X/Z pulse can meet both checks.
+  Truncating a pulse at a window boundary does not create a glitch. A signal
+  that stays entirely unknown still gets the separate stuck warning.
+
+Text warnings include counts and first offending ticks. JSON reports window
+bounds in `metadata` and findings under each signal's `timing` object, keyed
+by `setup`, `bus_skew` or `transient_xz`. Each finding has `count` and
+`first`. CSV adds window and clock columns with the new flags, plus
+`_count` and `_first` columns for the timing checks.
 
 ### Parser validation and recovery
 

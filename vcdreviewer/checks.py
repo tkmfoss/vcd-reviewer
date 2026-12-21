@@ -1,4 +1,17 @@
-"""The checks. Each function receives a signal's list of (time, value) pairs."""
+"""Clock selection, waveform checks and streaming signal statistics."""
+
+
+def find_clock(signals, wanted):
+    """Find the clock: the signal called `wanted`, or one named clk/clock."""
+    for sig in signals.values():
+        if sig["width"] != 1 or sig.get("real"):
+            continue
+        short_name = sig["name"].split(".")[-1].lower()
+        if wanted and wanted.lower() in (short_name, sig["name"].lower()):
+            return sig
+        if not wanted and short_name in ("clk", "clock"):
+            return sig
+    return None
 
 
 def count_toggles(changes):
@@ -91,7 +104,7 @@ def update_signal_stats(stats, time, value, glitch_limit=0):
             stats["rising_edge_count"] += 1
             stats["last_rising_edge"] = time
 
-        if glitch_limit > 0:
+        if glitch_limit > 0 and previous_time is not None:
             duration = time - previous_time
             if 0 < duration < glitch_limit:
                 stats["glitch_count"] += 1

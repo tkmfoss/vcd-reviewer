@@ -5,7 +5,8 @@ import sys
 
 from vcdreviewer import __version__
 from vcdreviewer.parser import VCDParseError, read_vcd
-from vcdreviewer.report import format_report, print_report
+from vcdreviewer.report import format_report
+from vcdreviewer.timing import TimingOptions
 
 
 def build_parser():
@@ -17,7 +18,15 @@ def build_parser():
     parser.add_argument("-c", "--clock", metavar="NAME",
                         help="clock signal name (default: clk or clock)")
     parser.add_argument("-g", "--glitch", type=int, default=0, metavar="N",
-                        help="flag pulses shorter than N time units")
+                        help="flag pulses shorter than N ticks and X/Z excursions up to N ticks")
+    parser.add_argument("--from", dest="start", type=int, metavar="T1",
+                        help="first tick to include (default: 0)")
+    parser.add_argument("--to", dest="end", type=int, metavar="T2",
+                        help="last tick to include (default: end of trace)")
+    parser.add_argument("--setup", type=int, metavar="N",
+                        help="flag data changes up to N ticks before or on a rising edge")
+    parser.add_argument("--bus-skew", type=int, metavar="N",
+                        help="flag different bus bits settling within N ticks")
     parser.add_argument("-f", "--format", choices=["text", "json", "csv"],
                         default="text",
                         help="report output format (default: text)")
@@ -35,7 +44,18 @@ def build_parser():
 
 
 def main():
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.glitch < 0:
+        parser.error("--glitch must be nonnegative")
+    timing = None
+    if any(v is not None for v in (args.start, args.end, args.setup, args.bus_skew)):
+        try:
+            timing = TimingOptions(start=args.start or 0, end=args.end,
+                                   setup=args.setup, bus_skew=args.bus_skew,
+                                   clock=args.clock)
+        except ValueError as error:
+            parser.error(str(error))
     errors = 0
 
     def diagnostic(item):
@@ -46,22 +66,22 @@ def main():
     try:
         signals, timescale, end_time = read_vcd(
             args.load, glitch_limit=args.glitch, mode=args.mode,
-            on_diagnostic=diagnostic,
+            on_diagnostic=diagnostic, timing=timing,
         )
     except OSError as error:
         sys.exit(f"vcdreviewer: cannot read file: {error}")
     except VCDParseError as error:
         sys.exit(f"vcdreviewer: {args.load}: {error}")
+    except ValueError as error:
+        parser.error(str(error))
+
+    if timing and timing.start > end_time:
+        parser.error("--from is beyond the end of the trace")
 
     if errors and args.format != "text":
         print("Partial report: JSON/CSV export suppressed; use --format text.",
               file=sys.stderr)
         sys.exit(2)
-
-    if args.format == "text" and not args.output and not errors:
-        print_report(args.load, signals, timescale, end_time,
-                     clock_name=args.clock, glitch_limit=args.glitch)
-        return
 
     rendered = format_report(
         args.load,
@@ -70,7 +90,7 @@ def main():
         end_time,
         clock_name=args.clock,
         glitch_limit=args.glitch,
-        fmt=args.format,
+        fmt=args.format, timing=timing,
     )
 
     if errors:
