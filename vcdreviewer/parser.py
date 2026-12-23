@@ -6,6 +6,7 @@ import re
 import warnings
 
 from vcdreviewer.checks import new_signal_stats, update_signal_stats
+from vcdreviewer.coverage import ToggleCoverage
 from vcdreviewer.timing import TimingAnalyzer, TimingOptions
 
 UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9,
@@ -119,11 +120,12 @@ def identifier(text):
 
 
 class _Parser:
-    def __init__(self, tokens, mode, diagnostic_sink, glitch_limit):
+    def __init__(self, tokens, mode, diagnostic_sink, glitch_limit, toggle_coverage):
         self.tokens = tokens
         self.mode = mode
         self.sink = diagnostic_sink
         self.glitch_limit = glitch_limit
+        self.toggle_coverage = toggle_coverage
         self.timing = None
         self.signals = {}
         self.types = {}
@@ -260,6 +262,9 @@ class _Parser:
                               "width": width, "stats": new_signal_stats()}
         if kind in REAL_TYPES:
             self.signals[code]["real"] = True
+        elif self.toggle_coverage:
+            self.signals[code]["stats"]["coverage"] = ToggleCoverage(
+                width, "".join(values[4:]) or reference)
         self.types[code] = kind
 
     def timestamp(self, token):
@@ -342,12 +347,15 @@ class _Parser:
             self.error(self.dump, "unterminated_dump", "dump block missing $end at EOF")
 
 
-def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None, timing=None):
+def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None,
+             timing=None, toggle_coverage=False):
     """Return (signals, timescale, end_time), preserving the upstream API.
 
     Strict mode rejects the first invalid record. Tolerant mode reports and
     skips recoverable errors; ambiguous structural errors still abort.
     A diagnostic callback avoids keeping an unbounded list of errors.
+    With toggle_coverage=True, each digital identifier tracks both directions
+    per bit using only the selected time window.
     """
     if mode not in {"strict", "tolerant"}:
         raise ValueError("mode must be 'strict' or 'tolerant'")
@@ -355,7 +363,7 @@ def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None, timing=
         def on_diagnostic(diagnostic):
             warnings.warn(str(diagnostic), RuntimeWarning, stacklevel=2)
     with open(path, "rb") as stream:
-        parser = _Parser(Tokens(stream), mode, on_diagnostic, glitch_limit)
+        parser = _Parser(Tokens(stream), mode, on_diagnostic, glitch_limit, toggle_coverage)
         parser.header()
         if timing is not None or glitch_limit > 0:
             parser.timing = TimingAnalyzer(parser.signals, timing or TimingOptions(), glitch_limit)
