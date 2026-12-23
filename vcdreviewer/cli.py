@@ -1,12 +1,23 @@
 """The command-line interface: reads the options and runs the report."""
 
 import argparse
+from decimal import Decimal, InvalidOperation
 import sys
 
 from vcdreviewer import __version__
 from vcdreviewer.parser import VCDParseError, read_vcd
-from vcdreviewer.report import format_report
+from vcdreviewer.report import build_report, render_report
 from vcdreviewer.timing import TimingOptions
+
+
+def percentage(text):
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        value = None
+    if value is None or not value.is_finite() or not 0 <= value <= 100:
+        raise argparse.ArgumentTypeError("expected a percentage from 0 to 100")
+    return value
 
 
 def build_parser():
@@ -27,6 +38,10 @@ def build_parser():
                         help="flag data changes up to N ticks before or on a rising edge")
     parser.add_argument("--bus-skew", type=int, metavar="N",
                         help="flag different bus bits settling within N ticks")
+    parser.add_argument("--toggle-coverage", action="store_true",
+                        help="report digital bits that switched in both directions")
+    parser.add_argument("--min-toggle-coverage", type=percentage, metavar="P",
+                        help="fail below P percent overall (requires --toggle-coverage)")
     parser.add_argument("-f", "--format", choices=["text", "json", "csv"],
                         default="text",
                         help="report output format (default: text)")
@@ -46,6 +61,8 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if args.min_toggle_coverage is not None and not args.toggle_coverage:
+        parser.error("--min-toggle-coverage requires --toggle-coverage")
     if args.glitch < 0:
         parser.error("--glitch must be nonnegative")
     timing = None
@@ -67,6 +84,7 @@ def main():
         signals, timescale, end_time = read_vcd(
             args.load, glitch_limit=args.glitch, mode=args.mode,
             on_diagnostic=diagnostic, timing=timing,
+            toggle_coverage=args.toggle_coverage,
         )
     except OSError as error:
         sys.exit(f"vcdreviewer: cannot read file: {error}")
@@ -83,15 +101,17 @@ def main():
               file=sys.stderr)
         sys.exit(2)
 
-    rendered = format_report(
+    report = build_report(
         args.load,
         signals,
         timescale,
         end_time,
         clock_name=args.clock,
         glitch_limit=args.glitch,
-        fmt=args.format, timing=timing,
+        timing=timing,
+        toggle_coverage=args.toggle_coverage,
     )
+    rendered = render_report(report, args.format)
 
     if errors:
         rendered = (f"PARTIAL REPORT: {errors} parsing error(s); "
@@ -109,3 +129,13 @@ def main():
         print(rendered)
     if errors:
         sys.exit(2)
+
+    # Compare counts, not the rounded percentage displayed in the report.
+    minimum = args.min_toggle_coverage
+    if minimum is not None:
+        coverage = report["toggle_coverage"]
+        total = coverage["total_bits"]
+        if not total:
+            sys.exit("vcdreviewer: toggle coverage N/A (no digital bits)")
+        if 100 * coverage["covered_bits"] < minimum * total:
+            sys.exit(f"vcdreviewer: toggle coverage below {minimum}%")

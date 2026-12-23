@@ -1,0 +1,16 @@
+$timescale 1ns $end
+$scope module tb $end
+$var wire 4 ! partial [3:0] $end
+$var wire 4 " full [3:0] $end
+$upscope $end
+$enddefinitions $end
+$dumpvars
+b0000 !
+b0000 "
+$end
+#5
+b0001 !
+b1111 "
+#10
+b0000 !
+b0000 "

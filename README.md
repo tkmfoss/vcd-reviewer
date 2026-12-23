@@ -158,10 +158,54 @@ vcdreviewer: error: the following arguments are required: -l/--load
 | `--to T2`         | Stop at tick T2, inclusive (default: last timestamp) |
 | `--setup N`       | Check data changes up to N ticks before a rising clock edge |
 | `--bus-skew N`    | Check bus bits settling across distinct ticks at most N ticks apart |
+| `--toggle-coverage` | Report bits that switched both ways |
+| `--min-toggle-coverage P` | Require at least P percent overall coverage (0–100, requires `--toggle-coverage`) |
 | `--strict`        | Reject invalid VCD records (default)                 |
 | `--tolerant`      | Recover safe records; label partial results          |
 | `-v`, `--version` | Show version information                             |
 | `-h`, `--help`    | Show the help text                                   |
+
+### Checking per-bit toggle coverage
+
+```bash
+python3 vcd-reviewer.py -l examples/coverage.vcd --toggle-coverage
+```
+
+Both four-bit buses in this example have three recorded values. Checking
+each bit shows which ones the testbench exercised in both directions.
+
+| Signal | Values | Covered bits | Missing both directions |
+| --- | --- | --- | --- |
+| `tb.partial` | `0000 → 0001 → 0000` | 1/4 (25%) | `[3:1]` |
+| `tb.full` | `0000 → 1111 → 0000` | 4/4 (100%) | None |
+
+A bit needs both a direct `0 → 1` and a direct `1 → 0`. An initial sample
+or repeated value earns no credit. X and Z interrupt only the affected
+bit. For example, `0 → X → 1` earns no rise. Previously observed directions
+are retained. Changes at the same tick are processed in file order.
+With a [time window](#inspecting-a-time-window), earlier levels establish
+the initial state and only transitions in the inclusive window earn credit.
+
+The overall result is **5/8 bits (62.5%)**. Each digital identifier counts
+once, including idle bits. Real signals are excluded. The parser stores
+one extra byte per digital bit when enabled, regardless of trace length.
+
+```bash
+python3 vcd-reviewer.py -l examples/coverage.vcd --toggle-coverage \
+  --min-toggle-coverage 75 --format json --output coverage.json
+```
+
+This writes the report and exits with status 1 because 62.5% is below
+75%. A target of 62.5% passes. With no digital bits, coverage is N/A
+(JSON `null`) and any requested minimum fails. Invalid options and
+partial reports keep their existing error behavior.
+
+JSON adds `toggle_coverage` to the report and each digital signal. CSV
+repeats the overall totals on each row. The ranges in `missing_rise`,
+`missing_fall` and `missing_both` are mutually exclusive. They use declared
+bit indices when the range matches the width, otherwise positions run
+from `width - 1` down to 0. Without `--toggle-coverage` the original
+output is unchanged.
 
 ### Inspecting a time window
 
