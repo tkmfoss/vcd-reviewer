@@ -68,9 +68,9 @@ def count_glitches(changes, limit):
     return glitches
 
 
-def new_signal_stats():
+def new_signal_stats(period=None, tolerance=0):
     """Create a bounded-memory statistics record for one signal."""
-    return {
+    stats = {
         "has_changes": False,
         "previous_value": None,
         "previous_time": None,
@@ -82,6 +82,21 @@ def new_signal_stats():
         "glitch_count": 0,
     }
 
+    if period is not None:
+        stats.update({
+            "expected_period": period,
+            "tolerance": tolerance,
+            "previous_rising_edge": None,
+            "min_cycle_period": None,
+            "max_cycle_period": None,
+            "short_cycle_count": 0,
+            "long_cycle_count": 0,
+            "normal_cycle_count": 0,
+            "first_short_cycle": None,
+            "first_long_cycle": None,
+        })
+
+    return stats
 
 def update_signal_stats(stats, time, value, glitch_limit=0):
     """Update signal statistics using one new value change."""
@@ -103,6 +118,46 @@ def update_signal_stats(stats, time, value, glitch_limit=0):
 
             stats["rising_edge_count"] += 1
             stats["last_rising_edge"] = time
+
+            if "expected_period" in stats:
+                previous_edge = stats["previous_rising_edge"]
+
+                if previous_edge is not None:
+                    cycle_period = time - previous_edge
+
+                    if cycle_period > 0:
+                        minimum = stats["min_cycle_period"]
+                        maximum = stats["max_cycle_period"]
+
+                        if minimum is None or cycle_period < minimum:
+                            stats["min_cycle_period"] = cycle_period
+
+                        if maximum is None or cycle_period > maximum:
+                            stats["max_cycle_period"] = cycle_period
+
+                        expected = stats["expected_period"]
+                        tolerance = stats["tolerance"]
+
+                        if cycle_period < expected - tolerance:
+                            stats["short_cycle_count"] += 1
+
+                            if stats["first_short_cycle"] is None:
+                                stats["first_short_cycle"] = (
+                                    previous_edge, time, cycle_period
+                                )
+
+                        elif cycle_period > expected + tolerance:
+                            stats["long_cycle_count"] += 1
+
+                            if stats["first_long_cycle"] is None:
+                                stats["first_long_cycle"] = (
+                                    previous_edge, time, cycle_period
+                                )
+
+                        else:
+                            stats["normal_cycle_count"] += 1
+
+                stats["previous_rising_edge"] = time
 
         if glitch_limit > 0 and previous_time is not None:
             duration = time - previous_time

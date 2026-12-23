@@ -5,7 +5,7 @@ import sys
 
 from vcdreviewer import __version__
 from vcdreviewer.parser import VCDParseError, read_vcd
-from vcdreviewer.report import format_report
+from vcdreviewer.report import format_report, print_report
 from vcdreviewer.timing import TimingOptions
 
 
@@ -19,6 +19,18 @@ def build_parser():
                         help="clock signal name (default: clk or clock)")
     parser.add_argument("-g", "--glitch", type=int, default=0, metavar="N",
                         help="flag pulses shorter than N ticks and X/Z excursions up to N ticks")
+    parser.add_argument(
+        "--period",
+        type=float,
+        default=None,
+        help="Expected clock period in VCD time units.",
+    )
+    parser.add_argument(
+        "--tolerance",
+        type=float,
+        default=0,
+        help="Allowed clock period deviation in VCD time units.",
+    )
     parser.add_argument("--from", dest="start", type=int, metavar="T1",
                         help="first tick to include (default: 0)")
     parser.add_argument("--to", dest="end", type=int, metavar="T2",
@@ -46,17 +58,32 @@ def build_parser():
 def main():
     parser = build_parser()
     args = parser.parse_args()
+
     if args.glitch < 0:
         parser.error("--glitch must be nonnegative")
+
+    if args.period is not None and args.period <= 0:
+        raise SystemExit("Error: --period must be greater than 0.")
+
+    if args.tolerance < 0:
+        raise SystemExit("Error: --tolerance cannot be negative.")
+
+    if args.period is None and args.tolerance != 0:
+        raise SystemExit("Error: --tolerance requires --period.")
+
+    errors = 0
     timing = None
     if any(v is not None for v in (args.start, args.end, args.setup, args.bus_skew)):
         try:
-            timing = TimingOptions(start=args.start or 0, end=args.end,
-                                   setup=args.setup, bus_skew=args.bus_skew,
-                                   clock=args.clock)
+            timing = TimingOptions(
+                start=args.start or 0,
+                end=args.end,
+                setup=args.setup,
+                bus_skew=args.bus_skew,
+                clock=args.clock,
+            )
         except ValueError as error:
             parser.error(str(error))
-    errors = 0
 
     def diagnostic(item):
         nonlocal errors
@@ -65,8 +92,13 @@ def main():
 
     try:
         signals, timescale, end_time = read_vcd(
-            args.load, glitch_limit=args.glitch, mode=args.mode,
-            on_diagnostic=diagnostic, timing=timing,
+            args.load,
+            glitch_limit=args.glitch,
+            mode=args.mode,
+            on_diagnostic=diagnostic,
+            period=args.period,
+            tolerance=args.tolerance,
+            timing=timing,
         )
     except OSError as error:
         sys.exit(f"vcdreviewer: cannot read file: {error}")
@@ -83,6 +115,20 @@ def main():
               file=sys.stderr)
         sys.exit(2)
 
+    if args.format == "text" and not args.output and not errors:
+        print_report(
+            args.load,
+            signals,
+            timescale,
+            end_time,
+            clock_name=args.clock,
+            glitch_limit=args.glitch,
+            period=args.period,
+            tolerance=args.tolerance,
+            timing=timing,
+        )
+        return
+
     rendered = format_report(
         args.load,
         signals,
@@ -90,7 +136,10 @@ def main():
         end_time,
         clock_name=args.clock,
         glitch_limit=args.glitch,
-        fmt=args.format, timing=timing,
+        period=args.period,
+        tolerance=args.tolerance,
+        fmt=args.format,
+        timing=timing,
     )
 
     if errors:

@@ -217,3 +217,71 @@ $enddefinitions $end
     result = run("-l", str(vcd_file))
     assert result.returncode == 0
     assert "10 GHz" in result.stdout
+
+
+def test_parser_detects_short_and_long_clock_cycles(tmp_path):
+    from vcdreviewer.parser import read_vcd
+
+    vcd_file = tmp_path / "clock_cycles.vcd"
+    vcd_file.write_text(
+        """$timescale 1ns $end
+$scope module top $end
+$var wire 1 ! clk $end
+$upscope $end
+$enddefinitions $end
+#0
+0!
+#1
+1!
+#5
+0!
+#9
+1!
+#14
+0!
+#21
+1!
+#26
+0!
+#30
+1!
+""",
+        encoding="utf-8",
+    )
+
+    signals, timescale, end_time = read_vcd(
+        vcd_file,
+        period=10,
+        tolerance=1,
+    )
+
+    stats = signals["!"]["stats"]
+
+    assert stats["short_cycle_count"] == 1
+    assert stats["long_cycle_count"] == 1
+    assert stats["normal_cycle_count"] == 1
+    assert stats["min_cycle_period"] == 8
+    assert stats["max_cycle_period"] == 12
+    assert stats["first_short_cycle"] == (1, 9, 8)
+    assert stats["first_long_cycle"] == (9, 21, 12)
+
+
+def test_zero_period_is_rejected():
+    result = run("-l", SAMPLE, "--period", "0")
+
+    assert result.returncode != 0
+    assert "--period must be greater than 0" in result.stderr
+
+
+def test_negative_tolerance_is_rejected():
+    result = run("-l", SAMPLE, "--period", "10", "--tolerance", "-1")
+
+    assert result.returncode != 0
+    assert "--tolerance cannot be negative" in result.stderr
+
+
+def test_tolerance_requires_period():
+    result = run("-l", SAMPLE, "--tolerance", "1")
+
+    assert result.returncode != 0
+    assert "--tolerance requires --period" in result.stderr

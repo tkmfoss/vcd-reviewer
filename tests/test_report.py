@@ -42,6 +42,22 @@ def _sample_signals():
     }
 
 
+def _sample_cycle_signals():
+    signals = _sample_signals()
+    stats = signals["clk"]["stats"]
+
+    stats.update({
+        "short_cycle_count": 1,
+        "normal_cycle_count": 2,
+        "long_cycle_count": 1,
+        "min_cycle_period": 8,
+        "max_cycle_period": 12,
+        "first_short_cycle": (0, 8, 8),
+        "first_long_cycle": (28, 40, 12),
+    })
+
+    return signals
+
 def test_parser_default_and_custom_format_output_flags():
     parser = build_parser()
 
@@ -72,6 +88,70 @@ def test_text_report_preserves_summary_and_warnings():
     assert "WARNING: 1 glitch(es)" in rendered
     assert "Summary: 2 signals, 14 value changes, 1 warning(s)" in rendered
 
+
+def test_text_report_includes_cycle_detection():
+    rendered = format_report(
+        "sample.vcd",
+        _sample_cycle_signals(),
+        1e-9,
+        50,
+        period=10,
+        tolerance=1,
+        fmt="text",
+    )
+
+    assert "Cycles: 4 complete, 1 short, 2 normal, 1 long" in rendered
+    assert "Min period: 8 time units, Max period: 12 time units" in rendered
+    assert "First short cycle: 0-8 (8 time units)" in rendered
+    assert "First long cycle: 28-40 (12 time units)" in rendered
+
+def test_json_report_includes_cycle_detection():
+    rendered = format_report(
+        "sample.vcd",
+        _sample_cycle_signals(),
+        1e-9,
+        50,
+        period=10,
+        tolerance=1,
+        fmt="json",
+    )
+
+    payload = json.loads(rendered)
+    clock = payload["signals"][0]["clock"]
+
+    assert clock["expected_period"] == 10
+    assert clock["tolerance"] == 1
+    assert clock["complete_cycles"] == 4
+    assert clock["short_cycles"] == 1
+    assert clock["normal_cycles"] == 2
+    assert clock["long_cycles"] == 1
+    assert clock["min_cycle_period"] == 8
+    assert clock["max_cycle_period"] == 12
+    assert clock["first_short_cycle"] == [0, 8, 8]
+    assert clock["first_long_cycle"] == [28, 40, 12]
+
+def test_csv_report_includes_cycle_detection():
+    rendered = format_report(
+        "sample.vcd",
+        _sample_cycle_signals(),
+        1e-9,
+        50,
+        period=10,
+        tolerance=1,
+        fmt="csv",
+    )
+
+    rows = list(csv.DictReader(io.StringIO(rendered)))
+    clk_row = next(r for r in rows if r["signal"] == "top.clk")
+
+    assert clk_row["complete_cycles"] == "4"
+    assert clk_row["short_cycles"] == "1"
+    assert clk_row["normal_cycles"] == "2"
+    assert clk_row["long_cycles"] == "1"
+    assert clk_row["min_cycle_period"] == "8"
+    assert clk_row["max_cycle_period"] == "12"
+    assert clk_row["first_short_cycle"] == "(0, 8, 8)"
+    assert clk_row["first_long_cycle"] == "(28, 40, 12)"
 
 def test_json_report_structure_and_roundtrip():
     rendered = format_report(

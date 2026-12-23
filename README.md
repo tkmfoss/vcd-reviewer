@@ -37,6 +37,7 @@ Summary: 3 signals, 13 value changes, 0 warning(s)
 - Show the bit width of each signal.
 - Count how many times each signal toggles.
 - Count rising edges on clock-like signals and estimate their frequency.
+- Detect individual short and long clock cycles using an expected period and optional tolerance.
 - Detect the clock automatically (a signal named `clk` or `clock`), or choose it with `-c`.
 - Warn about signals that only ever hold unknown (`X`) or high-impedance (`Z`) values.
 - Optionally detect short-duration pulses using a configurable time threshold (`-g`).
@@ -154,14 +155,28 @@ vcdreviewer: error: the following arguments are required: -l/--load
 | `-l`, `--load`    | Path to the VCD file to review (required)            |
 | `-c`, `--clock`   | Clock signal name (default: `clk` or `clock`)        |
 | `-g`, `--glitch`  | Flag short pulses and temporary X/Z values (default: off) |
+| `--period`        | Expected clock period in VCD time units (default: off) |
+| `--tolerance`     | Allowed deviation from the expected period (default: 0; requires `--period`) |
 | `--from T1`       | Start at tick T1, inclusive (default: 0) |
 | `--to T2`         | Stop at tick T2, inclusive (default: last timestamp) |
 | `--setup N`       | Check data changes up to N ticks before a rising clock edge |
 | `--bus-skew N`    | Check bus bits settling across distinct ticks at most N ticks apart |
-| `--strict`        | Reject invalid VCD records (default)                 |
-| `--tolerant`      | Recover safe records; label partial results          |
-| `-v`, `--version` | Show version information                             |
-| `-h`, `--help`    | Show the help text                                   |
+
+### Clock cycle detection
+
+Use `--period` to specify the expected clock period in VCD time units.
+The optional `--tolerance` allows a deviation from that period.
+
+```bash
+python -m vcdreviewer -l examples/sample.vcd --period 10
+python -m vcdreviewer -l examples/sample.vcd --period 10 --tolerance 1
+```
+
+The report includes the number of complete, short, normal, and long cycles,
+along with the minimum and maximum cycle periods. It also identifies the first
+short and long cycle intervals when present.
+
+Incomplete cycles are excluded from the cycle classification.
 
 ### Inspecting a time window
 

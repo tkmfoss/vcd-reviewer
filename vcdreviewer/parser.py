@@ -119,11 +119,16 @@ def identifier(text):
 
 
 class _Parser:
-    def __init__(self, tokens, mode, diagnostic_sink, glitch_limit):
+    def __init__(
+        self, tokens, mode, diagnostic_sink, glitch_limit,
+        period=None, tolerance=0
+    ):
         self.tokens = tokens
         self.mode = mode
         self.sink = diagnostic_sink
         self.glitch_limit = glitch_limit
+        self.period = period
+        self.tolerance = tolerance
         self.timing = None
         self.signals = {}
         self.types = {}
@@ -256,8 +261,14 @@ class _Parser:
                 self.error(fields[2], "conflicting_identifier",
                            "identifier redeclared with incompatible width or type",
                            fatal=True)
-        self.signals[code] = {"name": ".".join(self.scope + [reference]),
-                              "width": width, "stats": new_signal_stats()}
+        self.signals[code] = {
+            "name": ".".join(self.scope + [reference]),
+            "width": width,
+            "stats": new_signal_stats(
+                period=self.period,
+                tolerance=self.tolerance,
+            ),
+        }
         if kind in REAL_TYPES:
             self.signals[code]["real"] = True
         self.types[code] = kind
@@ -342,7 +353,16 @@ class _Parser:
             self.error(self.dump, "unterminated_dump", "dump block missing $end at EOF")
 
 
-def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None, timing=None):
+def read_vcd(
+    path,
+    glitch_limit=0,
+    *,
+    mode="strict",
+    on_diagnostic=None,
+    period=None,
+    tolerance=0,
+    timing=None,
+):
     """Return (signals, timescale, end_time), preserving the upstream API.
 
     Strict mode rejects the first invalid record. Tolerant mode reports and
@@ -355,7 +375,14 @@ def read_vcd(path, glitch_limit=0, *, mode="strict", on_diagnostic=None, timing=
         def on_diagnostic(diagnostic):
             warnings.warn(str(diagnostic), RuntimeWarning, stacklevel=2)
     with open(path, "rb") as stream:
-        parser = _Parser(Tokens(stream), mode, on_diagnostic, glitch_limit)
+        parser = _Parser(
+            Tokens(stream),
+            mode,
+            on_diagnostic,
+            glitch_limit,
+            period,
+            tolerance,
+        )
         parser.header()
         if timing is not None or glitch_limit > 0:
             parser.timing = TimingAnalyzer(parser.signals, timing or TimingOptions(), glitch_limit)
