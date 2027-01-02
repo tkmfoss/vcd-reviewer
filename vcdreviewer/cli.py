@@ -62,6 +62,10 @@ def build_parser():
                         help="flag data changes up to N ticks before or on a rising edge")
     parser.add_argument("--bus-skew", type=int, metavar="N",
                         help="flag different bus bits settling within N ticks")
+    parser.add_argument(
+        "--assemble-bus", action="append", default=[], metavar="HIERARCHICAL_NAME[RANGE]",
+        help="reconstruct a logical bus like tb.data[1:0] (repeatable)",
+    )
     parser.add_argument("--toggle-coverage", action="store_true",
                         help="report digital bits that switched in both directions")
     parser.add_argument("--min-toggle-coverage", type=percentage, metavar="P",
@@ -118,6 +122,8 @@ def main():
             incompatible.append("timing options")
         if args.toggle_coverage or args.min_toggle_coverage is not None:
             incompatible.append("toggle coverage options")
+        if args.assemble_bus:
+            incompatible.append("--assemble-bus")
         if any((
             args.assertions, args.rules, args.protocol, args.bind,
             args.reset, args.reset_active, args.fail_on_violation
@@ -239,6 +245,7 @@ def main():
             timing=timing,
             assertions=suite,
             toggle_coverage=args.toggle_coverage,
+            assemble_buses=args.assemble_bus or None,
         )
     except OSError as error:
         sys.exit(f"vcdreviewer: cannot read file: {error}")

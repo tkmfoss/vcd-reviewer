@@ -41,6 +41,7 @@ Summary: 3 signals, 13 value changes, 0 warning(s)
 - Detect the clock automatically (a signal named `clk` or `clock`), or choose it with `-c`.
 - Warn about signals that only ever hold unknown (`X`) or high-impedance (`Z`) values.
 - Optionally detect short-duration pulses using a configurable time threshold (`-g`).
+- Reconstruct selected logical buses from separately declared bits and vector slices with `--assemble-bus`.
 - Show the tool version with `-v`.
 - Print a summary line with the number of signals, total value changes, and warnings.
 - Clear error messages when required arguments are missing.
@@ -161,6 +162,7 @@ vcdreviewer: error: the following arguments are required: -l/--load
 | `--to T2`         | Stop at tick T2, inclusive (default: last timestamp) |
 | `--setup N`       | Check data changes up to N ticks before a rising clock edge |
 | `--bus-skew N`    | Check bus bits settling across distinct ticks at most N ticks apart |
+| `--assemble-bus NAME[RANGE]` | Reconstruct a logical bus from separately declared bits/slices (repeatable) |
 | `--toggle-coverage` | Report bits that switched both ways |
 | `--min-toggle-coverage P` | Require at least P percent overall coverage (0–100, requires `--toggle-coverage`) |
 | `--strict`        | Reject invalid VCD records (default) |
@@ -514,3 +516,31 @@ Before creating a new issue, search the [Issues Tab](https://github.com/tkmfoss/
 Starter beginner-friendly issues (`level:easy`) are available on the [Issues Tab](https://github.com/tkmfoss/vcd-reviewer/issues) to help you get started with your first pull request!
 
 Beyond the starter issues, contributors are encouraged to test edge cases: empty files, missing `$timescale`, nested scopes, vector signals with `x`/`z` values, very large dumps, and unusual identifier codes. If you spot a bug or have an idea for an enhancement, follow the steps above to open a **Bug Report** or **Feature Request**!
+### Reconstructing logical buses
+
+Some VCD producers declare one logical vector as separate bit-selects or
+non-overlapping slices. Select the logical range explicitly:
+
+```bash
+python3 vcd-reviewer.py -l design.vcd --assemble-bus 'tb.data[1:0]'
+```
+
+The selected range is ordered from its declared left index to its right
+index. Scalar declarations such as `tb.data[1]` and `tb.data[0]`, as well
+as vector slices such as `tb.data[3:2]` and `tb.data[1:0]`, can contribute
+to the same bus. Source declarations must be digital, have compatible widths,
+and cover every requested bit exactly once. Missing or overlapping coverage,
+and collisions with an existing signal name, are reported as errors.
+
+The assembler starts each bit at `X` until that source bit is observed. It
+collects updates across a timestamp and publishes one settled sample after
+all records at that tick have been read. Thus same-tick changes do not create
+intermediate bus transitions. The first settled sample establishes the
+baseline; later settled changes feed the ordinary statistics and, when
+enabled, per-bit toggle coverage. This also honours inclusive `--from` /
+`--to` windows by replaying earlier source updates to establish carry-in
+state. Bus state is kept per selected bit, not as an event history.
+
+Use `--toggle-coverage` with `--assemble-bus` to include the reconstructed
+bus in per-bit coverage. The virtual signal appears in text, JSON and CSV
+reports only when requested; default output remains unchanged.

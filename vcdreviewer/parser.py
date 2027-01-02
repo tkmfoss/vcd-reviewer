@@ -8,6 +8,7 @@ import warnings
 from vcdreviewer.checks import new_signal_stats, update_signal_stats
 from vcdreviewer.coverage import ToggleCoverage, bit_indices
 from vcdreviewer.timing import TimingAnalyzer, TimingOptions
+from vcdreviewer.buses import BusAssembler
 from vcdreviewer.index import load_index, save_index, capture_checkpoint, nearest_checkpoint
 
 UNITS = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9,
@@ -161,6 +162,8 @@ class _Parser:
         self.timing = None
         self.signals = {}
         self.signal_names = {}
+        self.declarations = []
+        self.bus_assembler = None
         self.assertions = None
         self.types = {}
         self.scope = []
@@ -292,9 +295,27 @@ class _Parser:
                 self.error(fields[2], "conflicting_identifier",
                            "identifier redeclared with incompatible width or type",
                            fatal=True)
-        range_suffix = "".join(values[4:])
+        raw_range = "".join(values[4:])
+        base_reference = reference
+        embedded_range = re.fullmatch(
+            r"(.+?)(\[[+-]?\d+(?::\d+)?\])", reference
+        )
+        if embedded_range:
+            base_reference = embedded_range.group(1)
+            if not raw_range:
+                raw_range = embedded_range.group(2)
+
         name = ".".join(self.scope + [reference])
-        display_name = name + range_suffix
+        display_name = name if embedded_range else name + raw_range
+        self.declarations.append({
+            "code": code,
+            "name": display_name,
+            "base_name": ".".join(self.scope + [base_reference]),
+            "width": width,
+            "real": kind in REAL_TYPES,
+            "range": raw_range or None,
+            "embedded_range": embedded_range is not None,
+        })
         names = self.signal_names.setdefault(code, [])
         if display_name not in names:
             names.append(display_name)
@@ -317,9 +338,9 @@ class _Parser:
             self.signals[code]["real"] = True
         elif self.toggle_coverage:
             self.signals[code]["stats"]["coverage"] = ToggleCoverage(
-                width, "".join(values[4:]) or reference)
+                width, raw_range or reference)
         if self.assertions:
-            self.signals[code]["indices"] = bit_indices(width, "".join(values[4:]) or reference)
+            self.signals[code]["indices"] = bit_indices(width, raw_range or reference)
         self.types[code] = kind
 
     def timestamp(self, token):
@@ -329,6 +350,8 @@ class _Parser:
             self.error(token, "invalid_timestamp",
                        "timestamp must be nonnegative, monotonic and within 64 bits")
             return
+        if time != self.now and self.bus_assembler is not None:
+            self.bus_assembler.flush(self.now)
         if self.checkpoint_callback is not None:
             self.checkpoint_callback(time, token.offset, token.line, self.now,
                                      self.signals)
@@ -383,6 +406,8 @@ class _Parser:
             self.timing.update(code, sig, self.now, value, real)
         else:
             update_signal_stats(sig["stats"], self.now, value, self.glitch_limit)
+        if self.bus_assembler is not None:
+            self.bus_assembler.update(code, value)
 
     def body(self):
         while (token := self.tokens.pop()) is not None:
@@ -408,6 +433,8 @@ class _Parser:
                            fatal=True)
             else:
                 self.error(token, "unexpected_token", "unexpected body token")
+        if self.bus_assembler is not None:
+            self.bus_assembler.flush(self.now)
         if self.dump is not None:
             self.error(self.dump, "unterminated_dump", "dump block missing $end at EOF")
 
@@ -425,6 +452,7 @@ def read_vcd(
     assertions=None,
     on_value_change=None,
     on_signal_decl=None,
+    assemble_buses=None,
     index_path=None,
     checkpoint_interval=10_000,
 ):
@@ -443,9 +471,12 @@ def read_vcd(
             warnings.warn(str(diagnostic), RuntimeWarning, stacklevel=2)
     if checkpoint_interval < 1:
         raise ValueError("checkpoint_interval must be positive")
-    if index_path is None and timing is not None and timing.start > 0:
+    if (index_path is None and assemble_buses is None and
+            timing is not None and timing.start > 0):
         index_path = str(path) + ".vcdidx"
-    index_data = load_index(path, index_path) if index_path else None
+    # Checkpoints contain physical signal state only. A virtual bus needs all
+    # preceding source updates to establish its carry-in value.
+    index_data = load_index(path, index_path) if index_path and assemble_buses is None else None
     checkpoint_count = 0
     new_checkpoints = []
 
@@ -466,12 +497,21 @@ def read_vcd(
             period,
             tolerance,
             toggle_coverage,
-            checkpoint_callback if index_path and index_data is None else None,
+            checkpoint_callback if index_path and index_data is None and assemble_buses is None else None,
             on_value_change,
             on_signal_decl,
         )
         parser.assertions = assertions
         parser.header()
+        if assemble_buses:
+            parser.bus_assembler = BusAssembler(
+                assemble_buses,
+                parser.declarations,
+                parser.signals,
+                period=period,
+                tolerance=tolerance,
+                toggle_coverage=toggle_coverage,
+            )
         if assertions:
             assertions.bind(parser.signals)
         # Assertion evaluation depends on the complete preceding waveform
@@ -492,9 +532,11 @@ def read_vcd(
                 parser.tokens.seek(checkpoint["offset"], checkpoint["line"])
         if timing is not None or glitch_limit > 0:
             parser.timing = TimingAnalyzer(parser.signals, timing or TimingOptions(), glitch_limit)
+        if parser.bus_assembler is not None:
+            parser.bus_assembler.timing = parser.timing
         parser.body()
         if parser.timing:
             parser.timing.finish()
-    if index_path and index_data is None and mode == "strict":
+    if index_path and index_data is None and mode == "strict" and assemble_buses is None:
         save_index(path, index_path, new_checkpoints, checkpoint_interval)
     return parser.signals, parser.timescale, parser.now
